@@ -1,0 +1,9 @@
+{
+  "name": "personal-os-habits-gas",
+  "private": true,
+  "description": "Personal OS habit tracking automation on Google Apps Script (Gym webhook + GitHub contributions → Notion Daily)",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "engines": { "node": ">=18" }
+}
