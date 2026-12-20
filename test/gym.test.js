@@ -91,9 +91,10 @@ test('Webhook: 遅れて届いた通知は接続時刻の日付に反映', () =>
   assert.equal(env.notion.gymOf('2026-12-06'), null);
 });
 
-test('Webhook: Dailyが0件ならエラー、作成・更新しない。翌朝の0確定もされず再試行される', () => {
+test('Webhook: 過去日のDailyが0件ならエラー、作成・更新しない。翌朝の0確定もされず再試行される', () => {
   const env = createEnv();
-  const r = post(env, webhookBody({ timestamp: '2026-12-06T07:00:00+09:00' }), jst('2026-12-06T07:00:05'));
+  // 前日の接続が遅れて届いたが、前日のDailyがない
+  const r = post(env, webhookBody({ timestamp: '2026-12-06T19:00:00+09:00' }), jst('2026-12-07T07:00:05'));
   assert.equal(r.ok, false);
   assert.equal(r.error, 'NO_DAILY_PAGE');
   assert.equal(env.notion.pages.length, 0);
@@ -104,10 +105,44 @@ test('Webhook: Dailyが0件ならエラー、作成・更新しない。翌朝�
 
   // 後でDailyが作られた → 翌朝の確定処理で 0 ではなく 1 になる
   env.notion.addPage('2026-12-06');
-  const f = plain(env.ctx.finalizeGym_(jst('2026-12-07T05:10:00')));
+  const f = plain(env.ctx.finalizeGym_(jst('2026-12-08T05:10:00')));
   assert.equal(env.notion.gymOf('2026-12-06'), 1);
   assert.equal(f.results.find((x) => x.date === '2026-12-06').reason, 'gym_detected');
   assert.equal(plain(env.ctx.ledgerGet_('2026-12-06')).lastError, null);
+});
+
+test('Webhook: 当日のDailyが作られる前（深夜）の通知は受付済み、その朝の確定処理で 1 になる', () => {
+  const env = createEnv();
+  env.notion.addPage('2026-12-05', { gym: 1 });
+  // 12/6 1:00 にジム。12/6 の Daily はまだない
+  const r = post(env, webhookBody({ timestamp: '2026-12-06T01:00:00+09:00' }), jst('2026-12-06T01:00:05'));
+  assert.deepEqual(r, { ok: true, date: '2026-12-06', action: 'queued', reason: 'daily_not_created_yet' });
+  assert.equal(env.notion.pages.length, 1, 'Dailyは作らない');
+  assert.equal(env.notion.patches().length, 0);
+  assert.equal(plain(env.ctx.ledgerGet_('2026-12-06')).gymSeen, true);
+
+  // Notion が Daily を作った後、同じ朝 5時の確定処理で当日分も反映
+  env.notion.addPage('2026-12-06');
+  const f = plain(env.ctx.finalizeGym_(jst('2026-12-06T05:10:00')));
+  assert.equal(env.notion.gymOf('2026-12-06'), 1);
+  const today = f.results.find((x) => x.date === '2026-12-06');
+  assert.equal(today.reason, 'gym_detected');
+  assert.equal(plain(env.ctx.ledgerGet_('2026-12-06')).autoValue, 1);
+  // 翌朝の確定処理では何もしない（1 のまま）
+  env.notion.addPage('2026-12-07');
+  env.ctx.finalizeGym_(jst('2026-12-07T05:10:00'));
+  assert.equal(env.notion.gymOf('2026-12-06'), 1);
+  assert.equal(env.notion.patches().length, 1, '書いたのは 12/6 の 1 だけ');
+});
+
+test('確定: 当日のDailyが朝になってもなければエラー（失敗通知）', () => {
+  const env = createEnv();
+  env.notion.addPage('2026-12-03', { gym: 0 });
+  env.notion.addPage('2026-12-04', { gym: 0 });
+  env.notion.addPage('2026-12-05', { gym: 0 });
+  post(env, webhookBody({ timestamp: '2026-12-06T01:00:00+09:00' }), jst('2026-12-06T01:00:05'));
+  const f = plain(env.ctx.finalizeGym_(jst('2026-12-06T05:10:00')));
+  assert.deepEqual(f.errors.map((e) => [e.date, e.code]), [['2026-12-06', 'NO_DAILY_PAGE']]);
 });
 
 test('Webhook: Dailyが複数件ならエラー、どれも更新しない', () => {
@@ -227,7 +262,7 @@ test('確定: 前日が空欄なら 0、1 の日はそのまま', () => {
   const env = createEnv();
   env.notion.addPage('2026-12-04', { gym: 1 });
   env.notion.addPage('2026-12-05');
-  env.notion.addPage('2026-12-06'); // 当日は対象外
+  env.notion.addPage('2026-12-06'); // 当日は通知がなければ対象外（0 にしない）
   const r = plain(env.ctx.finalizeGym_(jst('2026-12-06T05:10:00')));
   assert.equal(env.notion.gymOf('2026-12-05'), 0);
   assert.equal(env.notion.gymOf('2026-12-04'), 1);

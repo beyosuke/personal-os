@@ -69,7 +69,7 @@ GAS はショートカットからの通知でしかジムに行ったことを�
 
 | コード | 意味 | 対処 |
 |---|---|---|
-| `NO_DAILY_PAGE` | その日の Daily がない | Daily を作る。Gym は翌朝の確定処理（3日以内）で、GitHub は翌朝の同期（14日以内）で反映される |
+| `NO_DAILY_PAGE` | その日の Daily がない | Daily を作る。Gym は翌朝の確定処理（3日以内）で、GitHub は翌朝の同期（14日以内）で反映される。※深夜、当日の Daily が作られる前のジム通知はエラーにならず `queued`（`daily_not_created_yet`）になり、その朝5時台の確定処理で 1 が入る（正常） |
 | `MULTIPLE_DAILY_PAGES` | その日の Daily が複数 | 重複を1件にする（不要な方を削除）。以後自動で反映 |
 | `BLOCKED_BY_ERROR` | 日付を特定できない通知（`INVALID_TIMESTAMP` / `FUTURE_TIMESTAMP`）があったため 0 確定を保留 | 実際の状況を見て Notion に手で 0 か 1 を入れる。ショートカットの日付フォーマット（ISO 8601・時刻を含める）とiPhoneの時刻設定を確認 |
 | `EVENT_TOO_OLD` | 7日より前の接続の通知 | 必要なら手で入力 |

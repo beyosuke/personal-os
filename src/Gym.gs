@@ -15,7 +15,7 @@ var JOB_LOCK_TIMEOUT_MS = 120 * 1000;
  * 現在値と台帳から、何をすべきか決める（副作用なし）。
  * @param {number|null} current Notionの現在値（空欄は null）
  * @param {Object|null} entry 台帳エントリ
- * @param {'webhook'|'finalize'} mode
+ * @param {'webhook'|'today'|'finalize'} mode  'today' は確定処理での当日分（1 は書くが 0 は書かない）
  * @return {{action:'write'|'none'|'skip', value?:number, reason:string}}
  */
 function decideGymAction_(current, entry, mode) {
@@ -169,6 +169,12 @@ function handleGymWebhook_(rawBody, now) {
       console.warn('[webhook] ロック待ちタイムアウト。通知は記録済みで翌朝の確定処理で反映されます');
       return { ok: true, date: ymd, action: 'queued', reason: 'busy' };
     }
+    if (errorCode_(e) === 'NO_DAILY_PAGE' && ymd === receivedYmd) {
+      // 当日の Daily は Notion の繰り返しテンプレートが深夜に作る。作られる前の通知は
+      // 記録済みなので、朝の確定処理（当日分も対象）で 1 になる。
+      logEvent_('INFO', 'webhook', '当日のDailyがまだないため受付済みにしました（朝の確定処理で反映）', { date: ymd });
+      return { ok: true, date: ymd, action: 'queued', reason: 'daily_not_created_yet' };
+    }
     logEvent_('ERROR', 'webhook', errorMessage_(e), { date: ymd, code: errorCode_(e) });
     return { ok: false, error: errorCode_(e), date: ymd };
   }
@@ -203,6 +209,8 @@ function requireGymStartDate_(cfg) {
  *  - 通知を受けていれば 1（Webhook時の反映失敗の再試行）
  *  - 空欄で通知もエラーもなければ 0
  *  - 検知済みのエラーがある日・手動で直した日はそのまま
+ * 当日は、通知を受けている場合だけ 1 を書く（0 は書かない）。
+ * 深夜、当日の Daily が作られる前にジムへ行った分をその朝のうちに反映するため。
  * @return {{results:Object[], errors:Object[]}}
  */
 function finalizeGym_(now, options) {
@@ -220,12 +228,16 @@ function finalizeGym_(now, options) {
     mergeGymEvents_();
     var results = [];
     var errors = [];
-    if (from <= to) {
+    var targets = from <= to ? ymdRange_(from, to).map(function (d) { return { ymd: d, mode: 'finalize' }; }) : [];
+    var todayEntry = ledgerGet_(today);
+    if (today >= cfg.gymStartDate && todayEntry && todayEntry.gymSeen) targets.push({ ymd: today, mode: 'today' });
+    if (targets.length) {
       var schema = notionResolveSchema_(cfg);
-      var byDate = notionFetchDailyPages_(cfg, schema, from, to);
-      ymdRange_(from, to).forEach(function (ymd) {
+      var byDate = notionFetchDailyPages_(cfg, schema, targets[0].ymd, targets[targets.length - 1].ymd);
+      targets.forEach(function (t) {
+        var ymd = t.ymd;
         try {
-          var r = applyGymForDate_(cfg, schema, byDate, ymd, 'finalize', nowIso);
+          var r = applyGymForDate_(cfg, schema, byDate, ymd, t.mode, nowIso);
           results.push(r);
           if (r.reason === 'blocked_by_error') {
             var entry = ledgerGet_(ymd);
